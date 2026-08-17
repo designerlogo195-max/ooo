@@ -117,17 +117,8 @@ window.ZELMORA_PRODUCTS = [
 // WhatsApp Target Number (+92 Pakistan country code)
 window.ZELMORA_WHATSAPP_NUMBER = "923232974451";
 
-// Live stock cache initialized with catalog defaults
-window.ZELMORA_STOCK = {
-  zara: 8,
-  ayesha: 6,
-  maria: 5,
-  sana: 10,
-  kayseria: 4,
-  khaadi: 7,
-  noor: 5,
-  bareeze: 6
-};
+// Live stock cache initialized from Firestore (NO hardcoded fallback numbers)
+window.ZELMORA_STOCK = {};
 
 // -------------------------------------------------------------
 // 2. FIREBASE INSTANCE & LIVE STOCK SYNC (FIRESTORE)
@@ -160,12 +151,12 @@ async function waitForFirebase(timeoutMs = 3000) {
 async function fetchLiveStock() {
   const fb = await waitForFirebase();
   if (!fb || !fb.db) {
-    console.log("[Zelmora] Firebase client loading or fallback to default stock cache.");
+    console.warn("[Zelmora] Waiting for Firebase Firestore to connect...");
     updateAllStockElementsInDOM();
     return;
   }
 
-  // Attach real-time snapshot listener once
+  // Attach real-time snapshot listener on the products collection
   if (!isFirebaseListenerAttached) {
     isFirebaseListenerAttached = true;
     try {
@@ -186,7 +177,7 @@ async function fetchLiveStock() {
     }
   }
 
-  // Also perform a one-time getDocs read
+  // Direct fetch for products from Firestore
   try {
     const querySnapshot = await fb.getDocs(fb.collection(fb.db, "products"));
     querySnapshot.forEach((doc) => {
@@ -195,6 +186,34 @@ async function fetchLiveStock() {
         window.ZELMORA_STOCK[doc.id] = Number(data.stock);
       }
     });
+
+    // Ensure all 8 catalog products exist in Firestore
+    for (const p of window.ZELMORA_PRODUCTS) {
+      if (window.ZELMORA_STOCK[p.id] === undefined) {
+        const prodRef = fb.doc(fb.db, "products", p.id);
+        const snap = await fb.getDoc(prodRef);
+        if (snap.exists()) {
+          const data = snap.data();
+          window.ZELMORA_STOCK[p.id] = data && data.stock !== undefined ? Number(data.stock) : 5;
+        } else {
+          // Initialize in Firestore with default 5 only if brand new doc
+          const initialStock = 5;
+          await fb.setDoc(prodRef, {
+            id: p.id,
+            name: p.name,
+            category: p.category,
+            price: p.price,
+            image: p.image,
+            stock: initialStock,
+            fabric: p.fabric || "",
+            page: p.page || "",
+            newArrival: !!p.newArrival
+          }, { merge: true });
+          window.ZELMORA_STOCK[p.id] = initialStock;
+        }
+      }
+    }
+
     updateAllStockElementsInDOM();
   } catch (err) {
     console.warn("[Zelmora Firestore] Stock fetch error:", err);
@@ -202,10 +221,10 @@ async function fetchLiveStock() {
 }
 
 function getProductStock(productId) {
-  if (window.ZELMORA_STOCK[productId] !== undefined) {
+  if (window.ZELMORA_STOCK && window.ZELMORA_STOCK[productId] !== undefined && window.ZELMORA_STOCK[productId] !== null) {
     return Number(window.ZELMORA_STOCK[productId]);
   }
-  return 5; // sensible fallback
+  return null; // null represents loading / checking state from Firebase
 }
 
 // -------------------------------------------------------------
@@ -213,11 +232,26 @@ function getProductStock(productId) {
 // -------------------------------------------------------------
 function createProductCardHTML(product) {
   const stock = getProductStock(product.id);
-  const isOutOfStock = stock <= 0;
+  const isLoading = stock === null;
+  const isOutOfStock = !isLoading && stock <= 0;
 
-  const stockBadgeHTML = isOutOfStock
-    ? `<span class="text-[9px] text-[#E74C3C] font-bold flex items-center bg-white/95 backdrop-blur-xs px-2.5 py-1 rounded-full border border-[#E5E5E5] shadow-xs"><span class="w-1.5 h-1.5 bg-[#E74C3C] rounded-full mr-1.5"></span> SOLD OUT</span>`
-    : `<span class="text-[9px] text-[#27AE60] font-bold flex items-center bg-white/95 backdrop-blur-xs px-2.5 py-1 rounded-full border border-[#E5E5E5] shadow-xs"><span class="w-1.5 h-1.5 bg-[#27AE60] rounded-full mr-1.5"></span> IN STOCK (${stock})</span>`;
+  let topBadgeHTML = "";
+  if (isLoading) {
+    topBadgeHTML = `<span class="text-[9px] text-[#777] font-semibold flex items-center bg-white/95 backdrop-blur-xs px-2.5 py-1 rounded-full border border-[#E5E5E5] shadow-xs"><span class="w-1.5 h-1.5 bg-stone-400 rounded-full mr-1.5 animate-pulse"></span> Checking stock...</span>`;
+  } else if (isOutOfStock) {
+    topBadgeHTML = `<span class="text-[9px] text-[#E74C3C] font-bold flex items-center bg-white/95 backdrop-blur-xs px-2.5 py-1 rounded-full border border-[#E5E5E5] shadow-xs"><span class="w-1.5 h-1.5 bg-[#E74C3C] rounded-full mr-1.5"></span> SOLD OUT</span>`;
+  } else {
+    topBadgeHTML = `<span class="text-[9px] text-[#27AE60] font-bold flex items-center bg-white/95 backdrop-blur-xs px-2.5 py-1 rounded-full border border-[#E5E5E5] shadow-xs"><span class="w-1.5 h-1.5 bg-[#27AE60] rounded-full mr-1.5"></span> IN STOCK (${stock})</span>`;
+  }
+
+  let rowStockHTML = "";
+  if (isLoading) {
+    rowStockHTML = `<span class="text-[10px] text-[#777] font-medium flex items-center"><span class="w-1.5 h-1.5 bg-stone-400 rounded-full mr-1.5 animate-pulse"></span> Checking stock...</span>`;
+  } else if (isOutOfStock) {
+    rowStockHTML = `<span class="text-[10px] text-[#E74C3C] font-bold flex items-center"><span class="w-1.5 h-1.5 bg-[#E74C3C] rounded-full mr-1.5"></span> OUT OF STOCK</span>`;
+  } else {
+    rowStockHTML = `<span class="text-[10px] text-[#27AE60] font-bold flex items-center"><span class="w-1.5 h-1.5 bg-[#27AE60] rounded-full mr-1.5"></span> IN STOCK (${stock})</span>`;
+  }
 
   const newBadgeHTML = product.newArrival
     ? `<span class="bg-[#000] text-white text-[9px] px-2.5 py-1 uppercase tracking-widest font-bold rounded-xs shadow-xs">New Arrival</span>`
@@ -226,12 +260,12 @@ function createProductCardHTML(product) {
   const categoryLabel = product.category === "winter" ? "Winter Collection" : "Summer Collection";
 
   return `
-    <article id="product-card-${product.id}" class="group relative flex flex-col bg-white border border-[#E5E5E5] hover:border-[#D4AF37]/60 rounded-xl overflow-hidden shadow-xs hover:shadow-md transition-all duration-300 ${isOutOfStock ? "opacity-75" : ""}">
+    <article data-product-card="${product.id}" class="group relative flex flex-col bg-white border border-[#E5E5E5] hover:border-[#D4AF37]/60 rounded-xl overflow-hidden shadow-xs hover:shadow-md transition-all duration-300 ${isOutOfStock ? "opacity-75" : ""}">
       <!-- Image Container -->
       <div class="aspect-3/4 bg-[#EEE] overflow-hidden relative border-b border-[#F0F0F0]">
         <a href="${product.page}" class="block w-full h-full">
           <img 
-            id="product-img-${product.id}"
+            data-product-img="${product.id}"
             src="${product.image}" 
             alt="${product.name} - Zelmora Ladies Fashion" 
             loading="lazy"
@@ -245,17 +279,15 @@ function createProductCardHTML(product) {
           <span class="inline-block px-2 py-0.5 rounded-xs text-[10px] font-semibold tracking-wider bg-black/75 backdrop-blur-xs text-white uppercase">${product.category}</span>
         </div>
 
-        <div class="absolute top-3 right-3 z-10">
-          ${stockBadgeHTML}
+        <div data-product-stock-top="${product.id}" class="absolute top-3 right-3 z-10">
+          ${topBadgeHTML}
         </div>
 
-        ${isOutOfStock ? `
-          <div class="absolute inset-0 bg-black/40 backdrop-blur-[2px] flex items-center justify-center pointer-events-none">
-            <span class="px-4 py-2 bg-black text-[#E74C3C] border border-[#E74C3C]/60 rounded-md text-[10px] font-bold uppercase tracking-widest shadow-xl">
-              SOLD OUT
-            </span>
-          </div>
-        ` : ""}
+        <div data-product-soldout="${product.id}" class="absolute inset-0 bg-black/40 backdrop-blur-[2px] flex items-center justify-center pointer-events-none ${isOutOfStock ? "" : "hidden"}">
+          <span class="px-4 py-2 bg-black text-[#E74C3C] border border-[#E74C3C]/60 rounded-md text-[10px] font-bold uppercase tracking-widest shadow-xl">
+            SOLD OUT
+          </span>
+        </div>
       </div>
 
       <!-- Card Body -->
@@ -280,9 +312,8 @@ function createProductCardHTML(product) {
 
         <!-- Stock Indicator Row -->
         <div class="mt-auto pt-3 border-t border-[#F0F0F0] flex items-center justify-between">
-          <span class="text-[10px] ${isOutOfStock ? "text-[#E74C3C]" : "text-[#27AE60]"} font-bold flex items-center">
-            <span class="w-1.5 h-1.5 ${isOutOfStock ? "bg-[#E74C3C]" : "bg-[#27AE60]"} rounded-full mr-1.5"></span>
-            ${isOutOfStock ? "SOLD OUT" : `IN STOCK (${stock})`}
+          <span data-product-stock-row="${product.id}">
+            ${rowStockHTML}
           </span>
           <a href="${product.page}" class="text-[10px] underline underline-offset-4 tracking-widest font-bold uppercase text-[#1A1A1A] hover:text-[#D4AF37] transition-colors">
             View Details
@@ -292,16 +323,18 @@ function createProductCardHTML(product) {
         <!-- Action Order Button -->
         <div class="mt-3">
           <button 
-            id="order-btn-${product.id}"
+            data-order-btn="${product.id}"
             onclick="openOrderModal('${product.id}')"
-            ${isOutOfStock ? "disabled" : ""}
+            ${isOutOfStock || isLoading ? "disabled" : ""}
             class="w-full py-2.5 px-3 rounded-lg text-[10px] font-bold uppercase tracking-widest transition-all ${
               isOutOfStock
                 ? "bg-[#E5E5E5] text-[#999] cursor-not-allowed"
+                : isLoading
+                ? "bg-stone-200 text-stone-600 cursor-wait"
                 : "bg-[#000] hover:bg-[#333] text-white shadow-xs hover:shadow-md cursor-pointer flex items-center justify-center gap-1.5"
             }"
           >
-            ${isOutOfStock ? "Unavailable" : `<svg class="w-3.5 h-3.5 text-[#D4AF37]" fill="currentColor" viewBox="0 0 24 24"><path d="M12.031 6.172c-3.181 0-5.767 2.586-5.768 5.766-.001 1.298.38 2.27 1.019 3.287l-.711 2.598 2.664-.699c.974.531 1.77.82 2.796.821 3.182 0 5.768-2.587 5.768-5.767 0-3.18-2.585-5.766-5.768-5.766zm9.969 5.766c0 5.514-4.486 10-10 10-1.802 0-3.488-.482-4.949-1.32l-5.051 1.384 1.385-5.053c-.838-1.461-1.32-3.147-1.32-4.949 0-5.514 4.486-10 10-10s10 4.486 10 10z"/></svg> Order on WhatsApp`}
+            ${isOutOfStock ? "Unavailable" : isLoading ? "Checking stock..." : `<svg class="w-3.5 h-3.5 text-[#D4AF37]" fill="currentColor" viewBox="0 0 24 24"><path d="M12.031 6.172c-3.181 0-5.767 2.586-5.768 5.766-.001 1.298.38 2.27 1.019 3.287l-.711 2.598 2.664-.699c.974.531 1.77.82 2.796.821 3.182 0 5.768-2.587 5.768-5.767 0-3.18-2.585-5.766-5.768-5.766zm9.969 5.766c0 5.514-4.486 10-10 10-1.802 0-3.488-.482-4.949-1.32l-5.051 1.384 1.385-5.053c-.838-1.461-1.32-3.147-1.32-4.949 0-5.514 4.486-10 10-10s10 4.486 10 10z"/></svg> Order on WhatsApp`}
           </button>
         </div>
       </div>
@@ -378,40 +411,72 @@ function renderProductSections(searchQuery = "", categoryFilter = "all") {
 function updateAllStockElementsInDOM() {
   window.ZELMORA_PRODUCTS.forEach(product => {
     const stock = getProductStock(product.id);
-    const isOutOfStock = stock <= 0;
+    const isLoading = stock === null;
+    const isOutOfStock = !isLoading && stock <= 0;
 
-    // Card image grayscale
-    const imgEl = document.getElementById(`product-img-${product.id}`);
-    if (imgEl) {
+    // 1. Top badge elements (using querySelectorAll to update in all grids)
+    document.querySelectorAll(`[data-product-stock-top="${product.id}"]`).forEach(el => {
+      if (isLoading) {
+        el.innerHTML = `<span class="text-[9px] text-[#777] font-semibold flex items-center bg-white/95 backdrop-blur-xs px-2.5 py-1 rounded-full border border-[#E5E5E5] shadow-xs"><span class="w-1.5 h-1.5 bg-stone-400 rounded-full mr-1.5 animate-pulse"></span> Checking stock...</span>`;
+      } else if (isOutOfStock) {
+        el.innerHTML = `<span class="text-[9px] text-[#E74C3C] font-bold flex items-center bg-white/95 backdrop-blur-xs px-2.5 py-1 rounded-full border border-[#E5E5E5] shadow-xs"><span class="w-1.5 h-1.5 bg-[#E74C3C] rounded-full mr-1.5"></span> SOLD OUT</span>`;
+      } else {
+        el.innerHTML = `<span class="text-[9px] text-[#27AE60] font-bold flex items-center bg-white/95 backdrop-blur-xs px-2.5 py-1 rounded-full border border-[#E5E5E5] shadow-xs"><span class="w-1.5 h-1.5 bg-[#27AE60] rounded-full mr-1.5"></span> IN STOCK (${stock})</span>`;
+      }
+    });
+
+    // 2. Bottom row stock indicators
+    document.querySelectorAll(`[data-product-stock-row="${product.id}"]`).forEach(el => {
+      if (isLoading) {
+        el.innerHTML = `<span class="text-[10px] text-[#777] font-medium flex items-center"><span class="w-1.5 h-1.5 bg-stone-400 rounded-full mr-1.5 animate-pulse"></span> Checking stock...</span>`;
+      } else if (isOutOfStock) {
+        el.innerHTML = `<span class="text-[10px] text-[#E74C3C] font-bold flex items-center"><span class="w-1.5 h-1.5 bg-[#E74C3C] rounded-full mr-1.5"></span> OUT OF STOCK</span>`;
+      } else {
+        el.innerHTML = `<span class="text-[10px] text-[#27AE60] font-bold flex items-center"><span class="w-1.5 h-1.5 bg-[#27AE60] rounded-full mr-1.5"></span> IN STOCK (${stock})</span>`;
+      }
+    });
+
+    // 3. Card images grayscale
+    document.querySelectorAll(`[data-product-img="${product.id}"]`).forEach(imgEl => {
       if (isOutOfStock) {
         imgEl.classList.add("grayscale", "contrast-125", "brightness-90");
       } else {
         imgEl.classList.remove("grayscale", "contrast-125", "brightness-90");
       }
-    }
+    });
 
-    // Card container opacity
-    const cardEl = document.getElementById(`product-card-${product.id}`);
-    if (cardEl) {
+    // 4. Card container opacity
+    document.querySelectorAll(`[data-product-card="${product.id}"]`).forEach(cardEl => {
       if (isOutOfStock) {
         cardEl.classList.add("opacity-75");
       } else {
         cardEl.classList.remove("opacity-75");
       }
-    }
+    });
 
-    // Card order button
-    const btnEl = document.getElementById(`order-btn-${product.id}`);
-    if (btnEl) {
-      btnEl.disabled = isOutOfStock;
+    // 5. Sold out overlay
+    document.querySelectorAll(`[data-product-soldout="${product.id}"]`).forEach(overlayEl => {
+      if (isOutOfStock) {
+        overlayEl.classList.remove("hidden");
+      } else {
+        overlayEl.classList.add("hidden");
+      }
+    });
+
+    // 6. Action buttons
+    document.querySelectorAll(`[data-order-btn="${product.id}"]`).forEach(btnEl => {
+      btnEl.disabled = isOutOfStock || isLoading;
       if (isOutOfStock) {
         btnEl.className = "w-full py-2.5 px-3 rounded-lg text-[10px] font-bold uppercase tracking-widest bg-[#E5E5E5] text-[#999] cursor-not-allowed";
         btnEl.innerText = "Unavailable";
+      } else if (isLoading) {
+        btnEl.className = "w-full py-2.5 px-3 rounded-lg text-[10px] font-bold uppercase tracking-widest bg-stone-200 text-stone-600 cursor-wait";
+        btnEl.innerText = "Checking stock...";
       } else {
         btnEl.className = "w-full py-2.5 px-3 rounded-lg text-[10px] font-bold uppercase tracking-widest bg-[#000] hover:bg-[#333] text-white shadow-xs hover:shadow-md cursor-pointer flex items-center justify-center gap-1.5 transition-all";
         btnEl.innerHTML = `<svg class="w-3.5 h-3.5 text-[#D4AF37]" fill="currentColor" viewBox="0 0 24 24"><path d="M12.031 6.172c-3.181 0-5.767 2.586-5.768 5.766-.001 1.298.38 2.27 1.019 3.287l-.711 2.598 2.664-.699c.974.531 1.77.82 2.796.821 3.182 0 5.768-2.587 5.768-5.767 0-3.18-2.585-5.766-5.768-5.766zm9.969 5.766c0 5.514-4.486 10-10 10-1.802 0-3.488-.482-4.949-1.32l-5.051 1.384 1.385-5.053c-.838-1.461-1.32-3.147-1.32-4.949 0-5.514 4.486-10 10-10s10 4.486 10 10z"/></svg> Order on WhatsApp`;
       }
-    }
+    });
   });
 
   // If on individual product page, update single product stock
@@ -429,14 +494,40 @@ let currentOrderState = {
   maxAvailable: 1
 };
 
-window.openOrderModal = function(productId, preferredQty = 1) {
+window.openOrderModal = async function(productId, preferredQty = 1) {
   const product = window.ZELMORA_PRODUCTS.find(p => p.id === productId);
   if (!product) {
     alert("Product not found");
     return;
   }
 
-  const stock = getProductStock(productId);
+  let stock = getProductStock(productId);
+
+  // If stock is not yet loaded into cache, fetch immediately from Firestore
+  if (stock === null) {
+    const fb = await waitForFirebase();
+    if (fb && fb.db) {
+      try {
+        const snap = await fb.getDoc(fb.doc(fb.db, "products", productId));
+        if (snap.exists()) {
+          const data = snap.data();
+          if (data && data.stock !== undefined) {
+            stock = Number(data.stock);
+            window.ZELMORA_STOCK[productId] = stock;
+            updateAllStockElementsInDOM();
+          }
+        }
+      } catch (err) {
+        console.warn("Error fetching product stock for modal:", err);
+      }
+    }
+  }
+
+  if (stock === null) {
+    alert("Checking stock in database. Please try again in a moment.");
+    return;
+  }
+
   if (stock <= 0) {
     alert("Sorry, this product is currently OUT OF STOCK and cannot be ordered.");
     return;
@@ -497,12 +588,13 @@ window.changeOrderQuantity = function(delta) {
   const product = window.ZELMORA_PRODUCTS.find(p => p.id === currentOrderState.productId);
   if (!product) return;
 
+  const maxStock = currentOrderState.maxAvailable;
   const newQty = currentOrderState.quantity + delta;
 
   if (newQty < 1) return;
 
-  if (newQty > currentOrderState.maxAvailable) {
-    alert(`Only ${currentOrderState.maxAvailable} item${currentOrderState.maxAvailable > 1 ? "s are" : " is"} available.`);
+  if (newQty > maxStock) {
+    alert(`Only ${maxStock} item${maxStock > 1 ? "s are" : " is"} available.`);
     return;
   }
 
@@ -545,7 +637,6 @@ window.submitZelmoraOrder = async function(e) {
   const areaSelect = document.getElementById("order-karachi-area");
   const customAreaInput = document.getElementById("order-custom-area");
   const addressInput = document.getElementById("order-address");
-  const errorBox = document.getElementById("modal-error-box");
   const submitBtn = document.getElementById("modal-submit-btn");
 
   const name = nameInput ? nameInput.value.trim() : "";
@@ -599,11 +690,11 @@ window.submitZelmoraOrder = async function(e) {
       // Atomic Cloud Firestore transaction to guarantee no overselling
       await fb.runTransaction(fb.db, async (transaction) => {
         const prodSnap = await transaction.get(prodRef);
-        let currentDbStock;
+        let currentDbStock = 0;
 
         if (!prodSnap.exists()) {
-          // If not initialized in Firestore yet, use current catalog stock
-          currentDbStock = getProductStock(product.id);
+          const err = new Error(`INSUFFICIENT_STOCK:0`);
+          throw err;
         } else {
           const pData = prodSnap.data();
           currentDbStock = pData && pData.stock !== undefined ? Number(pData.stock) : 0;
@@ -617,16 +708,10 @@ window.submitZelmoraOrder = async function(e) {
         finalRemainingStock = currentDbStock - currentOrderState.quantity;
 
         // 1. Update product live stock in Firestore
-        transaction.set(prodRef, {
-          id: product.id,
-          name: product.name,
-          category: product.category,
-          price: product.price,
-          image: product.image,
-          fabric: product.fabric || "",
-          page: product.page || "",
-          stock: finalRemainingStock
-        }, { merge: true });
+        transaction.update(prodRef, {
+          stock: finalRemainingStock,
+          updatedAt: new Date().toISOString()
+        });
 
         // 2. Save order document in Firestore
         transaction.set(orderRef, {
@@ -646,8 +731,7 @@ window.submitZelmoraOrder = async function(e) {
         });
       });
     } else {
-      // Fallback if Firebase not configured
-      const currentStock = getProductStock(product.id);
+      const currentStock = getProductStock(product.id) || 0;
       if (currentStock < currentOrderState.quantity) {
         throw new Error(`INSUFFICIENT_STOCK:${currentStock}`);
       }
@@ -765,7 +849,8 @@ function updateIndividualProductPageStock(productId) {
   if (!product) return;
 
   const stock = getProductStock(productId);
-  const isOutOfStock = stock <= 0;
+  const isLoading = stock === null;
+  const isOutOfStock = !isLoading && stock <= 0;
 
   const badge = document.getElementById("single-stock-badge");
   const orderBtn = document.getElementById("single-order-btn");
@@ -774,11 +859,23 @@ function updateIndividualProductPageStock(productId) {
   const stockCountSpan = document.getElementById("single-stock-count");
 
   if (stockCountSpan) {
-    stockCountSpan.innerText = isOutOfStock ? "0 (Out of stock)" : `${stock} items available`;
+    if (isLoading) {
+      stockCountSpan.innerText = "Checking database...";
+      stockCountSpan.className = "text-stone-500 font-medium";
+    } else if (isOutOfStock) {
+      stockCountSpan.innerText = "0 (Out of stock)";
+      stockCountSpan.className = "text-rose-700 font-bold";
+    } else {
+      stockCountSpan.innerText = `${stock} items available`;
+      stockCountSpan.className = "text-emerald-700 font-bold";
+    }
   }
 
   if (badge) {
-    if (isOutOfStock) {
+    if (isLoading) {
+      badge.className = "inline-flex items-center px-3 py-1 rounded-full text-[10px] font-semibold tracking-wider bg-stone-100 text-stone-600 border border-stone-300";
+      badge.innerHTML = `<span class="w-1.5 h-1.5 bg-stone-400 rounded-full mr-1.5 animate-pulse"></span> Checking stock...`;
+    } else if (isOutOfStock) {
       badge.className = "inline-flex items-center px-3 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider bg-[#E74C3C]/10 text-[#E74C3C] border border-[#E74C3C]/30";
       badge.innerHTML = `<span class="w-1.5 h-1.5 bg-[#E74C3C] rounded-full mr-1.5"></span> OUT OF STOCK`;
     } else {
@@ -796,10 +893,13 @@ function updateIndividualProductPageStock(productId) {
   }
 
   if (orderBtn) {
-    orderBtn.disabled = isOutOfStock;
+    orderBtn.disabled = isOutOfStock || isLoading;
     if (isOutOfStock) {
       orderBtn.className = "w-full py-3.5 px-6 rounded-lg font-bold tracking-widest uppercase text-xs bg-[#E5E5E5] text-[#999] cursor-not-allowed text-center";
       orderBtn.innerText = "OUT OF STOCK";
+    } else if (isLoading) {
+      orderBtn.className = "w-full py-3.5 px-6 rounded-lg font-bold tracking-widest uppercase text-xs bg-stone-200 text-stone-600 cursor-wait text-center";
+      orderBtn.innerText = "Checking stock...";
     } else {
       orderBtn.className = "w-full py-3.5 px-6 rounded-lg font-bold tracking-widest uppercase text-xs bg-[#000] hover:bg-[#333] text-white shadow-md hover:shadow-lg transition-all cursor-pointer text-center flex items-center justify-center gap-2";
       orderBtn.innerHTML = `
@@ -810,12 +910,21 @@ function updateIndividualProductPageStock(productId) {
   }
 
   if (qtyInput) {
-    qtyInput.max = stock;
-    if (isOutOfStock) {
-      qtyInput.value = 0;
+    if (isLoading) {
       qtyInput.disabled = true;
-    } else if (parseInt(qtyInput.value, 10) > stock) {
-      qtyInput.value = stock;
+    } else if (isOutOfStock) {
+      qtyInput.value = 0;
+      qtyInput.max = 0;
+      qtyInput.disabled = true;
+    } else {
+      qtyInput.disabled = false;
+      qtyInput.max = stock;
+      const current = parseInt(qtyInput.value, 10) || 1;
+      if (current > stock) {
+        qtyInput.value = stock;
+      } else if (current < 1) {
+        qtyInput.value = 1;
+      }
     }
   }
 }
@@ -823,7 +932,7 @@ function updateIndividualProductPageStock(productId) {
 window.changeSingleQuantity = function(delta) {
   if (!window.ZELMORA_CURRENT_PRODUCT_ID) return;
   const stock = getProductStock(window.ZELMORA_CURRENT_PRODUCT_ID);
-  if (stock <= 0) return;
+  if (stock === null || stock <= 0) return;
 
   const qtyInput = document.getElementById("single-qty-input");
   if (!qtyInput) return;
@@ -833,7 +942,7 @@ window.changeSingleQuantity = function(delta) {
 
   if (next < 1) next = 1;
   if (next > stock) {
-    alert(`Only ${stock} items are available.`);
+    alert(`Only ${stock} item${stock > 1 ? "s are" : " is"} available.`);
     next = stock;
   }
 
@@ -848,11 +957,21 @@ window.orderSingleProductNow = function() {
 };
 
 // -------------------------------------------------------------
-// 8. PAGE INITIALIZATION
+// 8. PAGE INITIALIZATION (SYNCHRONOUS PRODUCT RENDERING FIRST)
 // -------------------------------------------------------------
-document.addEventListener("DOMContentLoaded", async () => {
-  // 1. Initial stock fetch
-  await fetchLiveStock();
+window.renderProductSections = renderProductSections;
+window.fetchLiveStock = fetchLiveStock;
+window.updateAllStockElementsInDOM = updateAllStockElementsInDOM;
+window.getProductStock = getProductStock;
+
+function initializeZelmora() {
+  // 1. Immediately render product sections synchronously from catalog
+  renderProductSections();
+
+  // If on individual product page, immediately update page elements with catalog stock
+  if (window.ZELMORA_CURRENT_PRODUCT_ID) {
+    updateIndividualProductPageStock(window.ZELMORA_CURRENT_PRODUCT_ID);
+  }
 
   // 2. Setup Index page search & filters if on index.html
   const searchInput = document.getElementById("product-search-input");
@@ -881,9 +1000,6 @@ document.addEventListener("DOMContentLoaded", async () => {
       renderProductSections(activeQuery, activeCategory);
     });
   });
-
-  // Initial render of product sections
-  renderProductSections();
 
   // Mobile menu toggle
   const mobileMenuBtn = document.getElementById("mobile-menu-btn");
@@ -933,6 +1049,21 @@ document.addEventListener("DOMContentLoaded", async () => {
     });
   }
 
-  // Periodic stock sync every 30 seconds
-  setInterval(fetchLiveStock, 30000);
-});
+  // 3. Asynchronously fetch live stock from Firebase in the background (NON-BLOCKING)
+  fetchLiveStock().catch(err => {
+    console.warn("[Zelmora] Initial background live stock sync error:", err);
+  });
+}
+
+// Ensure execution whether DOM is already ready or loading
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", initializeZelmora);
+} else {
+  initializeZelmora();
+}
+
+// Periodic background stock sync every 30 seconds
+setInterval(() => {
+  fetchLiveStock().catch(() => {});
+}, 30000);
+
