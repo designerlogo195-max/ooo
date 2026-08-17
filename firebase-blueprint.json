@@ -1,0 +1,53 @@
+{
+  "entities": {
+    "products": {
+      "title": "Products",
+      "description": "Catalog of designer suits with live inventory levels",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Unique product slug identifier (e.g. zara, ayesha)" },
+        "name": { "type": "string", "description": "Product display title" },
+        "category": { "type": "string", "description": "winter or summer" },
+        "price": { "type": "number", "description": "Retail price in PKR" },
+        "image": { "type": "string", "description": "Image URL" },
+        "stock": { "type": "number", "description": "Current available inventory units" },
+        "newArrival": { "type": "boolean", "description": "Whether item is a new arrival" },
+        "fabric": { "type": "string", "description": "Fabric description" },
+        "description": { "type": "string", "description": "Full product details" },
+        "page": { "type": "string", "description": "Relative link to product HTML page" }
+      },
+      "required": ["name", "category", "price", "stock"]
+    },
+    "orders": {
+      "title": "Orders",
+      "description": "Customer order records submitted via storefront",
+      "type": "object",
+      "properties": {
+        "orderId": { "type": "string", "description": "Unique order tracking code (e.g. ZLM-123456)" },
+        "productId": { "type": "string", "description": "Ordered product slug" },
+        "productName": { "type": "string", "description": "Ordered product title" },
+        "quantity": { "type": "number", "description": "Ordered unit count" },
+        "price": { "type": "number", "description": "Unit price at time of order" },
+        "total": { "type": "number", "description": "Total order value in PKR" },
+        "customerName": { "type": "string", "description": "Customer full name" },
+        "phone": { "type": "string", "description": "Pakistani mobile phone / WhatsApp number" },
+        "karachiArea": { "type": "string", "description": "Karachi delivery locality" },
+        "address": { "type": "string", "description": "Complete street address" },
+        "status": { "type": "string", "description": "Order lifecycle status: New, Confirmed, Shipped, Completed, Cancelled" },
+        "createdAt": { "type": "string", "description": "ISO timestamp of order creation" },
+        "stockRestored": { "type": "boolean", "description": "Whether stock was returned to inventory upon cancellation" }
+      },
+      "required": ["productId", "quantity", "customerName", "phone", "karachiArea", "address", "status", "createdAt"]
+    }
+  },
+  "firestore": {
+    "products/{productId}": {
+      "schema": "products",
+      "description": "Individual product record and live inventory stock level"
+    },
+    "orders/{orderId}": {
+      "schema": "orders",
+      "description": "Customer orders logged upon checkout"
+    }
+  }
+}
